@@ -155,12 +155,22 @@ function leg(side){const hip=new THREE.Group();hip.position.set(.11*side,-.02,0)
  upper.rotation.x=Math.PI/2.25;upper.position.set(0,-.035,.03);upper.castShadow=true;ankle.add(upper);
  return{hip,knee,ankle}}
 const armL=arm(-1),armR=arm(1),legL=leg(-1),legR=leg(1);
-let mixer=null,actions={},curAct=null,useGLB=false;
+let mixer=null,actions={},curAct=null,useGLB=false,glbWrap=null;
+let headBone=null,footL=null,footR=null,headBase=null,footLBase=null,footRBase=null;
 const draco=new DRACOLoader();
 draco.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/');
 const gltfLoader=new GLTFLoader();gltfLoader.setDRACOLoader(draco);
 gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
-  g.scene.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}});
+  g.scene.traverse(o=>{
+    if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}
+    const n=(o.name||'').toLowerCase().replace(/[^a-z]/g,'');
+    if(!headBone&&(n.includes('head')&&!n.includes('end')))headBone=o;
+    if(!footL&&((n.includes('leftfoot')||n.includes('footl')||n==='lfoot')))footL=o;
+    if(!footR&&((n.includes('rightfoot')||n.includes('footr')||n==='rfoot')))footR=o;
+  });
+  if(headBone)headBase=headBone.rotation.clone();
+  if(footL)footLBase=footL.position.clone();
+  if(footR)footRBase=footR.position.clone();
   const box=new THREE.Box3().setFromObject(g.scene);
   const size=box.getSize(new THREE.Vector3());
   const center=box.getCenter(new THREE.Vector3());
@@ -170,7 +180,8 @@ gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
     g.scene.scale.setScalar(s);
     g.scene.position.set(-center.x*s,-box.min.y*s,-center.z*s);
   }
-  wrap.add(g.scene);player.add(wrap);
+  wrap.position.y=-0.14;
+  wrap.add(g.scene);player.add(wrap);glbWrap=wrap;
   useGLB=true;hips.visible=false;
   if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);
     for(const c of g.animations)actions[c.name.toLowerCase()]=mixer.clipAction(c);
@@ -209,18 +220,41 @@ addEventListener('pointermove',e=>{if(!pinchPtrs.has(e.pointerId))return;pinchPt
 addEventListener('pointerup',e=>pinchPtrs.delete(e.pointerId));
 addEventListener('pointercancel',e=>pinchPtrs.delete(e.pointerId));
 const spawn=trailPts[0];player.position.set(spawn.x,heightAt(spawn.x,spawn.y),spawn.y);
-let heading=Math.PI,speed=0,phase=0,smoothY=player.position.y,lean=0;
+let heading=Math.PI,speed=0,phase=0,smoothY=player.position.y,lean=0,headYaw=0,bodyRoll=0;
 const info=document.getElementById('info'),hud=document.getElementById('hud');
-const clock=new THREE.Clock();
+const clock=new THREE.Clock();const tmpV=new THREE.Vector3();
+function groundFoot(foot,base){
+  if(!foot||!base)return;
+  foot.position.copy(base);
+  foot.updateWorldMatrix(true,false);
+  foot.getWorldPosition(tmpV);
+  const ground=heightAt(tmpV.x,tmpV.z)+0.09;
+  const delta=THREE.MathUtils.clamp(ground-tmpV.y,-0.28,0.28);
+  const parentScale=new THREE.Vector3();
+  if(foot.parent)foot.parent.getWorldScale(parentScale);
+  foot.position.y=base.y+delta/Math.max(parentScale.y,0.001);
+  const slopeX=(heightAt(tmpV.x+0.25,tmpV.z)-heightAt(tmpV.x-0.25,tmpV.z))/0.5;
+  const slopeZ=(heightAt(tmpV.x,tmpV.z+0.25)-heightAt(tmpV.x,tmpV.z-0.25))/0.5;
+  foot.rotation.x+=THREE.MathUtils.clamp(Math.atan(slopeZ)*Math.cos(heading)-Math.atan(slopeX)*Math.sin(heading),-.5,.5)*.7;
+  foot.rotation.z+=THREE.MathUtils.clamp(Math.atan(slopeX)*Math.cos(heading)+Math.atan(slopeZ)*Math.sin(heading),-.5,.5)*.7;
+}
 function animate(){requestAnimationFrame(animate);
  const dt=Math.min(clock.getDelta(),.05);
  const mag=Math.min(1,Math.hypot(joyX,joyY));
  const targetSpeed=mag<.12?0:(running?5.4:1.0*mag);
  speed+=(targetSpeed-speed)*Math.min(1,dt*(running?3.2:2.2));
- if(mag>.12){const ang=camYaw-Math.atan2(joyX,-joyY);let d=ang-heading;
-   while(d>Math.PI)d-=Math.PI*2;while(d<-Math.PI)d+=Math.PI*2;heading+=d*Math.min(1,dt*9);}
+ let joyAng=heading;
+ if(mag>.12){joyAng=camYaw-Math.atan2(joyX,-joyY);let d=joyAng-heading;
+   while(d>Math.PI)d-=Math.PI*2;while(d<-Math.PI)d+=Math.PI*2;heading+=d*Math.min(1,dt*5);}
+ let headDiff=joyAng-heading;
+ while(headDiff>Math.PI)headDiff-=Math.PI*2;while(headDiff<-Math.PI)headDiff+=Math.PI*2;
+ const headTarget=mag>.12?THREE.MathUtils.clamp(headDiff,-1.1,1.1):0;
+ headYaw+=(headTarget-headYaw)*Math.min(1,dt*10);
  const slopeAhead=(heightAt(player.position.x+Math.sin(heading)*2,player.position.z+Math.cos(heading)*2)
                   -heightAt(player.position.x,player.position.z))/2;
+ const rightX=-Math.cos(heading),rightZ=Math.sin(heading);
+ const slopeSide=(heightAt(player.position.x+rightX*0.6,player.position.z+rightZ*0.6)
+                 -heightAt(player.position.x-rightX*0.6,player.position.z-rightZ*0.6))/1.2;
  const slopeFactor=THREE.MathUtils.clamp(1-slopeAhead*.55,.35,1.25);
  player.position.x+=Math.sin(heading)*speed*slopeFactor*dt;
  player.position.z+=Math.cos(heading)*speed*slopeFactor*dt;
@@ -234,19 +268,25 @@ function animate(){requestAnimationFrame(animate);
  if(moving)phase+=dt*(running?11.5:4.6)*(speed/(running?5.4:1));
  const sw=Math.sin(phase),sw2=Math.sin(phase+Math.PI);
  const amp=THREE.MathUtils.lerp(.42,.95,runBlend)*Math.min(1,speed);
- const leanTarget=(running&&moving?.10:mag*.05);
+ const leanTarget=mag*.06+(running&&moving?.04:0);
  lean+=(leanTarget-lean)*Math.min(1,dt*6);
+ const rollTarget=THREE.MathUtils.clamp(Math.atan(slopeSide),-.45,.45);
+ bodyRoll+=(rollTarget-bodyRoll)*Math.min(1,dt*7);
  if(!useGLB){
    torsoG.rotation.x=lean*1.15+Math.atan(slopeAhead)*.35;
    torsoG.rotation.y=sw*.14*runBlend;
-   headG.rotation.x=-lean*.5;
+   torsoG.rotation.z=bodyRoll*.5;
+   headG.rotation.set(-lean*1.15,headYaw,0);
    hips.position.y=.98+Math.abs(Math.cos(phase))*.028*runBlend;
-   hips.rotation.z=sw*.045;
-   legL.hip.rotation.x=sw*amp;legR.hip.rotation.x=sw2*amp;
-   legL.knee.rotation.x=Math.max(0,-Math.cos(phase))*(.55+runBlend*.95)+Math.max(0,slopeAhead)*.5;
-   legR.knee.rotation.x=Math.max(0,Math.cos(phase))*(.55+runBlend*.95)+Math.max(0,slopeAhead)*.5;
+   hips.rotation.z=bodyRoll;
+   const liftL=THREE.MathUtils.clamp(-slopeSide*.35,0,.3);
+   const liftR=THREE.MathUtils.clamp(slopeSide*.35,0,.3);
+   legL.hip.rotation.x=sw*amp-liftL;legR.hip.rotation.x=sw2*amp-liftR;
+   legL.knee.rotation.x=Math.max(0,-Math.cos(phase))*(.55+runBlend*.95)+liftL*1.4;
+   legR.knee.rotation.x=Math.max(0,Math.cos(phase))*(.55+runBlend*.95)+liftR*1.4;
    const ank=THREE.MathUtils.clamp(-Math.atan(slopeAhead),-.42,.72);
-   legL.ankle.rotation.x=ank+sw*.28;legR.ankle.rotation.x=ank+sw2*.28;
+   legL.ankle.rotation.set(ank+sw*.28,0,bodyRoll);
+   legR.ankle.rotation.set(ank+sw2*.28,0,bodyRoll);
    const armAmp=THREE.MathUtils.lerp(.34,.95,runBlend)*Math.min(1,speed);
    armL.sh.rotation.x=sw2*armAmp;armR.sh.rotation.x=sw*armAmp;
    armL.el.rotation.x=-.25-runBlend*1.25;armR.el.rotation.x=-.25-runBlend*1.25;
@@ -254,6 +294,13 @@ function animate(){requestAnimationFrame(animate);
  }else{
    playGLB(!moving?'idle':(running?'run':'walk'));
    if(mixer)mixer.update(dt);
+   if(glbWrap){glbWrap.rotation.x=lean+Math.atan(slopeAhead)*.25;glbWrap.rotation.z=bodyRoll*.55;}
+   if(headBone&&headBase){
+     headBone.rotation.copy(headBase);
+     headBone.rotation.y+=headYaw;
+     headBone.rotation.x-=lean;
+   }
+   if(grounded){groundFoot(footL,footLBase);groundFoot(footR,footRBase);}
  }
  const dist=camDist;player.visible=dist>0.6;
  const focusY=smoothY+THREE.MathUtils.lerp(1.62,1.35,Math.min(1,dist/7.5));
