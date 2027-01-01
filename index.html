@@ -193,7 +193,7 @@ gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
     g.scene.scale.setScalar(s);
     g.scene.position.set(-center.x*s,-box.min.y*s,-center.z*s);
   }
-  wrap.position.y=0;
+  wrap.position.y=0.03;
   wrap.add(g.scene);player.add(wrap);glbWrap=wrap;
   useGLB=true;hips.visible=false;
   if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);
@@ -312,7 +312,7 @@ function animate(){requestAnimationFrame(animate);
      footL.getWorldPosition(tmpV);footR.getWorldPosition(tmpV2);
      const lowestFoot=Math.min(tmpV.y,tmpV2.y);
      const gap=lowestFoot-player.position.y;
-     if(gap>0.18)glbWrap.position.y-=(gap-0.08)*.5;
+     if(gap>0.21)glbWrap.position.y-=(gap-0.11)*.5;
      if(frameCount%20===0)debugEl.textContent='jarak kaki ke tanah: '+Math.round(gap*100)+' cm';
    }
  }
