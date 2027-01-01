@@ -11,10 +11,13 @@ html,body{margin:0;height:100%;overflow:hidden;background:#9fc7e8;font-family:sa
 #run{bottom:118px}#jump{bottom:22px}
 #load{position:fixed;inset:0;background:#16281c;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:9;text-align:center;padding:20px}
 #load button{font-size:20px;padding:14px 42px;border-radius:12px;border:0;background:#e8a33d;font-weight:bold}
+#rotate{position:fixed;inset:0;background:#16281c;color:#fff;display:none;align-items:center;justify-content:center;z-index:99;text-align:center;font-size:22px;padding:20px}
+@media (orientation:portrait){#rotate{display:flex}}
 </style>
 <script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
 </head><body>
-<div id="load"><h1>🏔️ GUNUNG CIREMAI</h1><p>via Apuy • 3.078 mdpl<br>Joystick = jalan santai • Tombol LARI = lari</p><button id="start">MULAI</button></div>
+<div id="rotate">📱 Putar HP kamu jadi landscape dulu ya</div>
+<div id="load"><h1>🏔️ GUNUNG CIREMAI</h1><p>via Apuy • 3.078 mdpl<br>Joystick = jalan • Geser layar = kamera • Cubit = zoom</p><button id="start">MULAI</button></div>
 <div id="hud">Basecamp Apuy<br><span id="info"></span></div>
 <div id="joy"><div id="stick"></div></div>
 <button class="btn" id="run">LARI</button><button class="btn" id="jump">LOMPAT</button>
@@ -170,7 +173,6 @@ gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
     if(!Object.keys(actions).some(n=>n.includes('walk')))actions.walk=first;
     if(!Object.keys(actions).some(n=>n.includes('run')))actions.run=first;
   }
-  alert('Model player.glb berhasil dimuat. Animasi: '+(g.animations.map(a=>a.name).join(', ')||'tidak ada'));
 },undefined,e=>alert('Gagal muat player.glb: '+e));
 function playGLB(kind){const k=Object.keys(actions).find(n=>n.includes(kind));
  if(!k||curAct===k)return;if(actions[curAct])actions[curAct].fadeOut(.25);
@@ -187,11 +189,19 @@ joy.addEventListener('pointerup',endJoy);joy.addEventListener('pointercancel',en
 document.getElementById('run').addEventListener('pointerdown',e=>{e.preventDefault();running=true});
 addEventListener('pointerup',()=>running=false);
 document.getElementById('jump').addEventListener('pointerdown',e=>{e.preventDefault();if(grounded){vy=4.6;grounded=false}});
-let camYaw=Math.PI,camPitch=.32,dragId=null,lx=0,ly=0;
+let camYaw=Math.PI,camPitch=.32,dragId=null,lx=0,ly=0,camDist=7.5;
 renderer.domElement.addEventListener('pointerdown',e=>{dragId=e.pointerId;lx=e.clientX;ly=e.clientY});
 addEventListener('pointermove',e=>{if(e.pointerId!==dragId)return;
- camYaw-=(e.clientX-lx)*.005;camPitch=THREE.MathUtils.clamp(camPitch+(e.clientY-ly)*.005,.04,1.25);lx=e.clientX;ly=e.clientY});
+ camYaw-=(e.clientX-lx)*.005;camPitch=THREE.MathUtils.clamp(camPitch+(e.clientY-ly)*.005,-.5,1.25);lx=e.clientX;ly=e.clientY});
 addEventListener('pointerup',()=>dragId=null);
+const pinchPtrs=new Map();let pinchStart=0,camDistStart=7.5;
+renderer.domElement.addEventListener('pointerdown',e=>{pinchPtrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pinchPtrs.size===2){const p=[...pinchPtrs.values()];pinchStart=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);camDistStart=camDist;dragId=null}});
+addEventListener('pointermove',e=>{if(!pinchPtrs.has(e.pointerId))return;pinchPtrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pinchPtrs.size===2){const p=[...pinchPtrs.values()];const d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
+  if(pinchStart>0)camDist=THREE.MathUtils.clamp(camDistStart*pinchStart/d,0,14)}});
+addEventListener('pointerup',e=>pinchPtrs.delete(e.pointerId));
+addEventListener('pointercancel',e=>pinchPtrs.delete(e.pointerId));
 document.getElementById('start').onclick=async()=>{
  document.getElementById('load').style.display='none';
  try{await document.documentElement.requestFullscreen();await screen.orientation.lock('landscape')}catch(e){}
@@ -243,11 +253,18 @@ function animate(){requestAnimationFrame(animate);
    playGLB(!moving?'idle':(running?'run':'walk'));
    if(mixer)mixer.update(dt);
  }
- const dist=7.5;
- camera.position.set(player.position.x-Math.sin(camYaw)*Math.cos(camPitch)*dist,
-   smoothY+Math.sin(camPitch)*dist+1.7,
-   player.position.z-Math.cos(camYaw)*Math.cos(camPitch)*dist);
- camera.lookAt(player.position.x,smoothY+1.65,player.position.z);
+ const dist=camDist;player.visible=dist>0.6;
+ if(dist<=0.6){
+   camera.position.set(player.position.x,smoothY+1.65,player.position.z);
+   camera.lookAt(player.position.x+Math.sin(camYaw)*Math.cos(camPitch),
+     smoothY+1.65-Math.sin(camPitch),
+     player.position.z+Math.cos(camYaw)*Math.cos(camPitch));
+ }else{
+   camera.position.set(player.position.x-Math.sin(camYaw)*Math.cos(camPitch)*dist,
+     smoothY+Math.sin(camPitch)*dist+1.7,
+     player.position.z-Math.cos(camYaw)*Math.cos(camPitch)*dist);
+   camera.lookAt(player.position.x,smoothY+1.65,player.position.z);
+ }
  sun.position.set(player.position.x+120,180,player.position.z+60);sun.target.position.copy(player.position);
  const td=trailDist(player.position.x,player.position.z);
  const mdpl=Math.round(1450+td.t*(3078-1450));
