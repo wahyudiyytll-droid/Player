@@ -5,6 +5,7 @@
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#9fc7e8;font-family:sans-serif;touch-action:none}
 #hud{position:fixed;top:10px;left:10px;z-index:5;background:rgba(0,0,0,.55);color:#fff;padding:8px 12px;border-radius:10px;font-size:14px;line-height:1.5}
+#debug{position:fixed;left:50%;transform:translateX(-50%);bottom:8px;z-index:6;background:rgba(0,0,0,.6);color:#ffe28a;padding:4px 10px;border-radius:8px;font-size:11px;max-width:92vw;text-align:center}
 #joy{position:fixed;left:22px;bottom:22px;width:124px;height:124px;border-radius:50%;background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.55);z-index:5}
 #stick{position:absolute;left:37px;top:37px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.8)}
 .btn{position:fixed;right:22px;width:82px;height:82px;border-radius:50%;border:2px solid rgba(255,255,255,.6);background:rgba(0,0,0,.35);color:#fff;font-weight:bold;z-index:5}
@@ -19,6 +20,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#9fc7e8;font-family:sa
 <div id="rotate">📱 Putar HP kamu jadi landscape dulu ya</div>
 <div id="load"><h1>🏔️ GUNUNG CIREMAI</h1><p>via Apuy • 3.078 mdpl<br>Joystick = jalan • Geser layar = kamera • Cubit = zoom</p><button id="start">MULAI</button></div>
 <div id="hud">Basecamp Apuy<br><span id="info"></span></div>
+<div id="debug">model lagi dimuat...</div>
 <div id="joy"><div id="stick"></div></div>
 <button class="btn" id="run">LARI</button><button class="btn" id="jump">LOMPAT</button>
 <script>
@@ -32,6 +34,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
 const MODEL_FILE='player.glb';
+const debugEl=document.getElementById('debug');
 const renderer=new THREE.WebGLRenderer({antialias:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
@@ -161,16 +164,22 @@ const draco=new DRACOLoader();
 draco.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/');
 const gltfLoader=new GLTFLoader();gltfLoader.setDRACOLoader(draco);
 gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
+  const allNames=[];
   g.scene.traverse(o=>{
     if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}
+    if(o.name)allNames.push(o.name);
     const n=(o.name||'').toLowerCase().replace(/[^a-z]/g,'');
-    if(!headBone&&(n.includes('head')&&!n.includes('end')))headBone=o;
-    if(!footL&&((n.includes('leftfoot')||n.includes('footl')||n==='lfoot')))footL=o;
-    if(!footR&&((n.includes('rightfoot')||n.includes('footr')||n==='rfoot')))footR=o;
+    if(!headBone&&n.includes('head')&&!n.includes('end')&&!n.includes('top'))headBone=o;
+    if(!footL&&(n.includes('foot')||n.includes('ankle'))&&(n.includes('left')||n.endsWith('l')||n.includes('lfoot')))footL=o;
+    if(!footR&&(n.includes('foot')||n.includes('ankle'))&&(n.includes('right')||n.endsWith('r')||n.includes('rfoot')))footR=o;
   });
+  if(!headBone)g.scene.traverse(o=>{const n=(o.name||'').toLowerCase();if(!headBone&&n.includes('neck'))headBone=o});
   if(headBone)headBase=headBone.rotation.clone();
   if(footL)footLBase=footL.position.clone();
   if(footR)footRBase=footR.position.clone();
+  debugEl.textContent='anim: '+(g.animations.map(a=>a.name).join(', ')||'TIDAK ADA')
+    +' | kepala: '+(headBone?headBone.name:'TIDAK KETEMU')
+    +' | kaki: '+(footL?footL.name:'?')+' / '+(footR?footR.name:'?');
   const box=new THREE.Box3().setFromObject(g.scene);
   const size=box.getSize(new THREE.Vector3());
   const center=box.getCenter(new THREE.Vector3());
@@ -180,7 +189,7 @@ gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
     g.scene.scale.setScalar(s);
     g.scene.position.set(-center.x*s,-box.min.y*s,-center.z*s);
   }
-  wrap.position.y=-0.14;
+  wrap.position.y=-0.32;
   wrap.add(g.scene);player.add(wrap);glbWrap=wrap;
   useGLB=true;hips.visible=false;
   if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);
@@ -190,7 +199,7 @@ gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
     if(!Object.keys(actions).some(n=>n.includes('walk')))actions.walk=first;
     if(!Object.keys(actions).some(n=>n.includes('run')))actions.run=first;
   }
-},undefined,e=>alert('Gagal muat player.glb: '+e));
+},undefined,e=>{debugEl.textContent='Gagal muat player.glb: '+e});
 function playGLB(kind){const k=Object.keys(actions).find(n=>n.includes(kind));
  if(!k||curAct===k)return;if(actions[curAct])actions[curAct].fadeOut(.25);
  actions[k].reset().fadeIn(.25).play();curAct=k}
@@ -229,7 +238,7 @@ function groundFoot(foot,base){
   foot.updateWorldMatrix(true,false);
   foot.getWorldPosition(tmpV);
   const ground=heightAt(tmpV.x,tmpV.z)+0.09;
-  const delta=THREE.MathUtils.clamp(ground-tmpV.y,-0.28,0.28);
+  const delta=THREE.MathUtils.clamp(ground-tmpV.y,-0.35,0.35);
   const parentScale=new THREE.Vector3();
   if(foot.parent)foot.parent.getWorldScale(parentScale);
   foot.position.y=base.y+delta/Math.max(parentScale.y,0.001);
@@ -268,7 +277,7 @@ function animate(){requestAnimationFrame(animate);
  if(moving)phase+=dt*(running?11.5:4.6)*(speed/(running?5.4:1));
  const sw=Math.sin(phase),sw2=Math.sin(phase+Math.PI);
  const amp=THREE.MathUtils.lerp(.42,.95,runBlend)*Math.min(1,speed);
- const leanTarget=mag*.06+(running&&moving?.04:0);
+ const leanTarget=mag*.14+(running&&moving?.06:0);
  lean+=(leanTarget-lean)*Math.min(1,dt*6);
  const rollTarget=THREE.MathUtils.clamp(Math.atan(slopeSide),-.45,.45);
  bodyRoll+=(rollTarget-bodyRoll)*Math.min(1,dt*7);
@@ -303,11 +312,11 @@ function animate(){requestAnimationFrame(animate);
    if(grounded){groundFoot(footL,footLBase);groundFoot(footR,footRBase);}
  }
  const dist=camDist;player.visible=dist>0.6;
- const focusY=smoothY+THREE.MathUtils.lerp(1.62,1.35,Math.min(1,dist/7.5));
+ const focusY=smoothY+THREE.MathUtils.lerp(1.45,1.2,Math.min(1,dist/7.5));
  if(dist<=0.6){
-   camera.position.set(player.position.x,smoothY+1.62,player.position.z);
+   camera.position.set(player.position.x,smoothY+1.45,player.position.z);
    camera.lookAt(player.position.x+Math.sin(camYaw)*Math.cos(camPitch),
-     smoothY+1.62-Math.sin(camPitch),
+     smoothY+1.45-Math.sin(camPitch),
      player.position.z+Math.cos(camYaw)*Math.cos(camPitch));
  }else{
    camera.position.set(player.position.x-Math.sin(camYaw)*Math.cos(camPitch)*dist,
