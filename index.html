@@ -169,8 +169,8 @@ function leg(side){const hip=new THREE.Group();hip.position.set(.11*side,-.02,0)
  upper.rotation.x=Math.PI/2.25;upper.position.set(0,-.035,.03);upper.castShadow=true;ankle.add(upper);
  return{hip,knee,ankle}}
 const armL=arm(-1),armR=arm(1),legL=leg(-1),legR=leg(1);
-let mixer=null,actions={},curAct=null,useGLB=false,glbWrap=null,calibFrames=0;
-let headBone=null,footL=null,footR=null,headBase=null,footLBase=null,footRBase=null;
+let mixer=null,actions={},curAct=null,useGLB=false,glbWrap=null;
+let headBone=null,footL=null,footR=null,headBase=null;
 const draco=new DRACOLoader();
 draco.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/');
 const gltfLoader=new GLTFLoader();gltfLoader.setDRACOLoader(draco);
@@ -184,8 +184,6 @@ gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
   });
   if(!headBone)g.scene.traverse(o=>{const n=(o.name||'').toLowerCase();if(!headBone&&n.includes('neck'))headBone=o});
   if(headBone)headBase=headBone.rotation.clone();
-  if(footL)footLBase=footL.position.clone();
-  if(footR)footRBase=footR.position.clone();
   debugEl.textContent='anim: '+(g.animations.map(a=>a.name).join(', ')||'TIDAK ADA')
     +' | kepala: '+(headBone?headBone.name:'TIDAK KETEMU')
     +' | kaki: '+(footL?footL.name:'?')+' / '+(footR?footR.name:'?');
@@ -198,8 +196,8 @@ gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
     g.scene.scale.setScalar(s);
     g.scene.position.set(-center.x*s,-box.min.y*s,-center.z*s);
   }
-  wrap.position.y=0;
-  wrap.add(g.scene);player.add(wrap);glbWrap=wrap;calibFrames=0;
+  wrap.position.y=-0.5;
+  wrap.add(g.scene);player.add(wrap);glbWrap=wrap;
   useGLB=true;hips.visible=false;
   if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);
     for(const c of g.animations)actions[c.name.toLowerCase()]=mixer.clipAction(c);
@@ -240,17 +238,10 @@ addEventListener('pointercancel',e=>pinchPtrs.delete(e.pointerId));
 const spawn=trailPts[0];player.position.set(spawn.x,heightAt(spawn.x,spawn.y),spawn.y);
 let heading=Math.PI,speed=0,phase=0,smoothY=player.position.y,lean=0,headYaw=0,bodyRoll=0;
 const info=document.getElementById('info'),hud=document.getElementById('hud');
-const clock=new THREE.Clock();const tmpV=new THREE.Vector3();const tmpBox=new THREE.Box3();
-function groundFoot(foot,base){
-  if(!foot||!base)return;
-  foot.position.copy(base);
-  foot.updateWorldMatrix(true,false);
+const clock=new THREE.Clock();const tmpV=new THREE.Vector3();
+function tiltFoot(foot){
+  if(!foot)return;
   foot.getWorldPosition(tmpV);
-  const ground=heightAt(tmpV.x,tmpV.z)+0.09;
-  const delta=THREE.MathUtils.clamp(ground-tmpV.y,-0.35,0.35);
-  const parentScale=new THREE.Vector3();
-  if(foot.parent)foot.parent.getWorldScale(parentScale);
-  foot.position.y=base.y+delta/Math.max(parentScale.y,0.001);
   const slopeX=(heightAt(tmpV.x+0.25,tmpV.z)-heightAt(tmpV.x-0.25,tmpV.z))/0.5;
   const slopeZ=(heightAt(tmpV.x,tmpV.z+0.25)-heightAt(tmpV.x,tmpV.z-0.25))/0.5;
   foot.rotation.x+=THREE.MathUtils.clamp(Math.atan(slopeZ)*Math.cos(heading)-Math.atan(slopeX)*Math.sin(heading),-.5,.5)*.7;
@@ -318,20 +309,14 @@ function animate(){requestAnimationFrame(animate);
      headBone.rotation.y+=headYaw;
      headBone.rotation.x-=lean;
    }
-   if(grounded){groundFoot(footL,footLBase);groundFoot(footR,footRBase);}
-   if(glbWrap&&calibFrames<120&&grounded){
-     calibFrames++;
-     tmpBox.setFromObject(glbWrap);
-     const delta=player.position.y-tmpBox.min.y;
-     if(isFinite(delta))glbWrap.position.y+=THREE.MathUtils.clamp(delta,-.6,.6)*.6;
-   }
+   if(grounded){tiltFoot(footL);tiltFoot(footR);}
  }
  const dist=camDist;player.visible=dist>0.6;
- const focusY=smoothY+THREE.MathUtils.lerp(1.45,1.2,Math.min(1,dist/7.5));
+ const focusY=smoothY+THREE.MathUtils.lerp(1.0,0.85,Math.min(1,dist/7.5));
  if(dist<=0.6){
-   camera.position.set(player.position.x,smoothY+1.45,player.position.z);
+   camera.position.set(player.position.x,smoothY+1.0,player.position.z);
    camera.lookAt(player.position.x+Math.sin(camYaw)*Math.cos(camPitch),
-     smoothY+1.45-Math.sin(camPitch),
+     smoothY+1.0-Math.sin(camPitch),
      player.position.z+Math.cos(camYaw)*Math.cos(camPitch));
  }else{
    camera.position.set(player.position.x-Math.sin(camYaw)*Math.cos(camPitch)*dist,
