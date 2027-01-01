@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Game 3D Realistis - Komplek</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;font-family:Arial,sans-serif;-webkit-user-select:none;user-select:none;touch-action:none}
+body{background:#87ceeb;overflow:hidden}
+#wrap{position:fixed;inset:0;overflow:hidden;background:#87ceeb}
+canvas{display:block}
+#start{position:absolute;inset:0;background:linear-gradient(#4db8ff,#bfeaff);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:20;color:#fff;text-shadow:0 2px 8px #0008;text-align:center}
+#start h1{font-size:34px}
+.btn{background:#ff8c00;color:#fff;border:0;border-radius:14px;padding:14px 34px;font-size:20px;font-weight:bold;box-shadow:0 4px 14px #0006}
+#joy{position:absolute;left:26px;bottom:26px;width:130px;height:130px;border-radius:50%;background:#fff3;border:2px solid #fff8;z-index:10;display:none}
+#stick{position:absolute;left:40px;top:40px;width:50px;height:50px;border-radius:50%;background:#fffb}
+.act{position:absolute;right:26px;width:76px;height:76px;border-radius:50%;background:#fff3;border:2px solid #fff8;color:#fff;font-weight:bold;z-index:10;display:none}
+#run{bottom:118px}#jump{bottom:26px}
+#info{position:absolute;top:10px;left:12px;color:#fff;text-shadow:0 1px 4px #000;z-index:10;font-size:14px}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+</head>
+<body>
+<div id="wrap">
+<div id="start"><h1>🏠 Komplek Realistis 3D</h1><p>Spawn di dalam rumah • Joystick = jalan santai<br>Tahan LARI = lari • Cubit = zoom sampai orang pertama</p><button class="btn" id="play">▶ MULAI</button><button class="btn" id="exportBtn" style="background:#24292e;font-size:16px;padding:11px 22px">⬇ Export ke GitHub</button><p id="exportMsg" style="font-size:14px"></p></div>
+<div id="info"></div><div id="joy"><div id="stick"></div></div>
+<button class="act" id="run">LARI</button><button class="act" id="jump">LOMPAT</button><button class="act" id="carBtn" style="bottom:210px">MOBIL</button>
+</div>
+<script>
+// ===== CONFIG =====
+const WALK=1.3, RUN=4.8; // jalan santai pelan, lari tidak terlalu kencang
+let scene,camera,renderer,player,head,bodyGroup,armL,armR,legL,legR;
+let yaw=0,pitch=.32,camDist=7,vel=new THREE.Vector3(),heading=0,headYaw=0,step=0,vy=0,groundY=0;
+let joyX=0,joyY=0,running=false,playing=false;
+let glbModel=null,glbMixer=null,glbActions={},glbHead=null,glbReady=false,fallbackParts=[];
+const PLAYER_GLB='player.glb'; // GLB di folder yang sama di GitHub, sebelahan index.html
+const PLAYER_HEIGHT=1.75, PLAYER_ROT_Y=0; // model kebalik? ganti jadi Math.PI
+// ===== LANDSCAPE PAKSA =====
+function fit(){const w=innerWidth,h=innerHeight,wrap=document.getElementById('wrap');
+ if(h>w){wrap.style.width=h+'px';wrap.style.height=w+'px';wrap.style.transform='rotate(90deg)';wrap.style.transformOrigin='top left';wrap.style.left=w+'px';}
+ else{wrap.style.width=w+'px';wrap.style.height=h+'px';wrap.style.transform='none';wrap.style.left='0';}
+ if(renderer){const W=Math.max(w,h),H=Math.min(w,h);renderer.setSize(W,H);camera.aspect=W/H;camera.updateProjectionMatrix();}}
+addEventListener('resize',fit);
+// ===== TEXTURE PHOTOREALISTIC (canvas seamless) =====
+function tex(draw,s=512){const c=document.createElement('canvas');c.width=c.height=s;draw(c.getContext('2d'),s);
+ const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;return t;}
+const grassTex=tex((g,s)=>{g.fillStyle='#3fae2a';g.fillRect(0,0,s,s);for(let i=0;i<9000;i++){g.fillStyle=`hsl(${95+Math.random()*35},80%,${24+Math.random()*28}%)`;g.fillRect(Math.random()*s,Math.random()*s,2,5);}});
+grassTex.repeat.set(30,30);
+const roadTex=tex((g,s)=>{g.fillStyle='#333';g.fillRect(0,0,s,s);for(let i=0;i<5000;i++){g.fillStyle=`hsl(0,0%,${18+Math.random()*22}%)`;g.fillRect(Math.random()*s,Math.random()*s,2,2);}g.fillStyle='#fff';g.fillRect(s/2-4,0,8,70);g.fillRect(s/2-4,140,8,70);g.fillRect(s/2-4,280,8,70);g.fillRect(s/2-4,420,8,70);});
+roadTex.repeat.set(1,14);
+const wallTex=tex((g,s)=>{g.fillStyle='#f3e2c2';g.fillRect(0,0,s,s);for(let i=0;i<2500;i++){g.fillStyle=`hsla(35,50%,${70+Math.random()*18}%,.5)`;g.fillRect(Math.random()*s,Math.random()*s,3,3);}});
+const roofTex=tex((g,s)=>{g.fillStyle='#a83c22';g.fillRect(0,0,s,s);for(let y=0;y<s;y+=32)for(let x=0;x<s;x+=42){g.fillStyle=`hsl(${12+Math.random()*14},72%,${30+Math.random()*16}%)`;g.beginPath();g.arc(x+21,y+32,21,Math.PI,0);g.fill();}});
+roofTex.repeat.set(4,3);
+const leafTex=tex((g,s)=>{g.clearRect(0,0,s,s);for(let i=0;i<2600;i++){const a=Math.random()*6.28,r=Math.random()*s*.42,x=s/2+Math.cos(a)*r,y=s/2+Math.sin(a)*r*.82;g.fillStyle=`hsl(${90+Math.random()*45},85%,${22+Math.random()*34}%)`;g.beginPath();g.ellipse(x,y,9,4,a,0,7);g.fill();}});
+const woodTex=tex((g,s)=>{g.fillStyle='#9a6535';g.fillRect(0,0,s,s);for(let y=0;y<s;y+=64){g.fillStyle=`hsl(28,55%,${30+Math.random()*14}%)`;g.fillRect(0,y,s,60);}});
+// ===== MODEL CUSTOM MESH (dilarang primitif kelihatan) =====
+// Bentuk melengkung dari LatheGeometry untuk badan/kepala/lengan/kaki
+function limb(r,len,color){const pts=[];for(let i=0;i<=12;i++){const t=i/12;pts.push(new THREE.Vector2(r*(0.72+0.38*Math.sin(t*Math.PI)),-t*len));}
+ const m=new THREE.Mesh(new THREE.LatheGeometry(pts,24),new THREE.MeshStandardMaterial({color,roughness:.55}));
+ m.castShadow=true;return m;}
+function makePerson(shirt,pants,skin=0xe8b48c){const g=new THREE.Group(),b=new THREE.Group();g.add(b);
+ const torso=limb(.21,.62,shirt);torso.position.y=1.48;b.add(torso);
+ const hips=limb(.19,.28,pants);hips.position.y=.92;b.add(hips);
+ const hd=new THREE.Group();hd.position.y=1.62;b.add(hd);
+ const skull=limb(.145,.30,skin);skull.position.y=.28;skull.scale.z=.92;hd.add(skull);
+ const hair=limb(.15,.16,0x241610);hair.position.set(0,.34,-.018);hd.add(hair);
+ // hidung kecil penanda arah wajah
+ const nose=limb(.028,.07,skin);nose.rotation.x=Math.PI/2.3;nose.position.set(0,.13,.15);hd.add(nose);
+ function arm(side){const a=new THREE.Group();a.position.set(.25*side,1.42,0);const up=limb(.065,.34,shirt);a.add(up);
+  const fore=limb(.052,.32,skin);fore.position.y=-.34;a.add(fore);b.add(a);return a;}
+ function leg(side){const l=new THREE.Group();l.position.set(.11*side,.88,0);const th=limb(.085,.44,pants);l.add(th);
+  const sh=limb(.062,.42,skin);sh.position.y=-.44;l.add(sh);
+  const shoe=limb(.07,.10,0xffffff);shoe.rotation.x=Math.PI/2;shoe.position.set(0,-.86,.07);l.add(shoe);b.add(l);return l;}
+ return{g,b,hd,aL:arm(-1),aR:arm(1),lL:leg(-1),lR:leg(1)};}
+// Rumah: dinding+atap dari ExtrudeGeometry bentuk rumah asli, bukan kotak polos
+function makeHouse(color){const g=new THREE.Group();
+ const shape=new THREE.Shape();shape.moveTo(-3,0);shape.lineTo(3,0);shape.lineTo(3,2.8);shape.lineTo(0,4.5);shape.lineTo(-3,2.8);shape.closePath();
+ const geo=new THREE.ExtrudeGeometry(shape,{depth:7,bevelEnabled:true,bevelThickness:.06,bevelSize:.06,bevelSegments:2});
+ const house=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({map:wallTex,color,roughness:.7}));
+ house.position.z=-3.5;house.castShadow=house.receiveShadow=true;g.add(house);
+ // atap genteng dua sisi miring
+ [-1,1].forEach(s=>{const roof=new THREE.Mesh(new THREE.PlaneGeometry(3.9,7.7),new THREE.MeshStandardMaterial({map:roofTex,side:THREE.DoubleSide,roughness:.45}));
+  roof.position.set(1.62*s,3.72,0);roof.rotation.set(-Math.PI/2,0,s*.51);roof.castShadow=true;g.add(roof);});
+ const glass=new THREE.MeshStandardMaterial({color:0x9fdcff,roughness:.05,metalness:.65});
+ [-1.7,1.7].forEach(x=>{const win=new THREE.Mesh(new THREE.PlaneGeometry(1.15,1.25),glass);win.position.set(x,1.75,3.58);g.add(win);});
+ const door=new THREE.Mesh(new THREE.PlaneGeometry(.95,2.1),new THREE.MeshStandardMaterial({map:woodTex}));door.position.set(0,1.05,3.59);g.add(door);
+ return g;}
+// Pohon PNG cross 5x
+function makeTree(){const g=new THREE.Group();
+ const trunk=limb(.16,2.1,0x6b4423);trunk.rotation.x=Math.PI;trunk.position.y=2.1;g.add(trunk);
+ const mat=new THREE.MeshStandardMaterial({map:leafTex,transparent:true,alphaTest:.28,side:THREE.DoubleSide,roughness:.8});
+ for(let i=0;i<5;i++){const p=new THREE.Mesh(new THREE.PlaneGeometry(3.2,3.4),mat);p.position.y=3.5;p.rotation.y=i*Math.PI/5;p.castShadow=true;g.add(p);}
+ return g;}
+// Mobil custom: body dari ExtrudeGeometry profil mobil
+function makeCar(color){const s=new THREE.Shape();s.moveTo(-2,.35);s.quadraticCurveTo(-2.1,.75,-1.4,.82);s.quadraticCurveTo(-.7,1.32,.25,1.36);
+ s.quadraticCurveTo(1.15,1.3,1.55,.85);s.quadraticCurveTo(2.15,.78,2.1,.38);s.lineTo(-2,.35);
+ const body=new THREE.Mesh(new THREE.ExtrudeGeometry(s,{depth:1.65,bevelEnabled:true,bevelThickness:.12,bevelSize:.12,bevelSegments:3}),
+  new THREE.MeshStandardMaterial({color,roughness:.16,metalness:.55}));body.position.z=-.82;body.castShadow=true;
+ const g=new THREE.Group();g.add(body);
+ [[-1.35,.85],[1.35,.85],[-1.35,-.85],[1.35,-.85]].forEach(([x,z])=>{const w=limb(.34,.24,0x151515);w.rotation.x=Math.PI/2;w.position.set(x,.34,z);g.add(w);});
+ return g;}
+// ===== DUNIA: HANYA KOMPLEK, SPAWN DI DALAM RUMAH =====
+function init(){scene=new THREE.Scene();scene.background=new THREE.Color(0x79c9ff);scene.fog=new THREE.Fog(0xaadfff,55,130);
+ camera=new THREE.PerspectiveCamera(62,16/9,.08,300);
+ renderer=new THREE.WebGLRenderer({antialias:true});renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+ renderer.outputEncoding=THREE.sRGBEncoding;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.22; // cerah ENB
+ document.getElementById('wrap').prepend(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0xcfefff,0x5da244,1.05));
+ const sun=new THREE.DirectionalLight(0xfff2cf,1.65);sun.position.set(28,42,18);sun.castShadow=true;
+ sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-55;sun.shadow.camera.right=55;sun.shadow.camera.top=55;sun.shadow.camera.bottom=-55;scene.add(sun);
+ const ground=new THREE.Mesh(new THREE.PlaneGeometry(130,130),new THREE.MeshStandardMaterial({map:grassTex,roughness:.9}));
+ ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
+ const road=new THREE.Mesh(new THREE.PlaneGeometry(7,112),new THREE.MeshStandardMaterial({map:roadTex,roughness:.38}));
+ road.rotation.x=-Math.PI/2;road.position.y=.02;road.receiveShadow=true;scene.add(road);
+ const road2=road.clone();road2.rotation.z=Math.PI/2;road2.position.set(0,.021,24);scene.add(road2);
+ const colors=[0xffffff,0xffe1a8,0xcfe8ff,0xffd2c2,0xe4ffd2,0xfff3b0];
+ for(let i=0;i<6;i++){const z=-42+i*16;
+  const a=makeHouse(colors[i]);a.position.set(-11,0,z);a.rotation.y=Math.PI/2;scene.add(a);
+  const b=makeHouse(colors[(i+3)%6]);b.position.set(11,0,z+7);b.rotation.y=-Math.PI/2;scene.add(b);}
+ // interior rumah spawn di (-11,0,-10): lantai, dinding dalam, sofa, pintu terbuka ke jalan
+ const floor=new THREE.Mesh(new THREE.PlaneGeometry(6.6,6.6),new THREE.MeshStandardMaterial({map:woodTex,roughness:.35}));
+ floor.rotation.x=-Math.PI/2;floor.position.set(-11,.04,-10);floor.receiveShadow=true;scene.add(floor);
+ const sofa=limb(.55,2.2,0x3867b8);sofa.rotation.z=Math.PI/2;sofa.position.set(-12.6,.55,-12);scene.add(sofa);
+ for(let i=0;i<70;i++){const t=makeTree(),side=Math.random()<.5?-1:1;
+  t.position.set(side*(6.5+Math.random()*18),0,-52+Math.random()*108);const sc=.8+Math.random()*.8;t.scale.set(sc,sc,sc);scene.add(t);}
+ [[-5.6,-22,0xd92323],[5.6,4,0x2266dd],[-5.6,34,0xffaa00]].forEach(([x,z,c])=>{const car=makeCar(c);car.position.set(x,0,z);car.rotation.y=Math.PI/2;scene.add(car);});
+ const p=makePerson(0x2288ee,0x24304a);player=p.g;bodyGroup=p.b;head=p.hd;armL=p.aL;armR=p.aR;legL=p.lL;legR=p.lR;
+ player.position.set(-11,0,-10);heading=Math.PI/2;scene.add(player); // spawn di dalam rumah komplek
+ fallbackParts=[...bodyGroup.children];loadPlayerGLB();
+ fit();animate();}
+
+// ===== PLAYER PAKAI MODEL GLB =====
+function loadPlayerGLB(){
+ if(!THREE.GLTFLoader)return;
+ new THREE.GLTFLoader().load(PLAYER_GLB,gltf=>{
+  const model=gltf.scene;
+  const box=new THREE.Box3().setFromObject(model),size=new THREE.Vector3(),center=new THREE.Vector3();
+  box.getSize(size);box.getCenter(center);
+  const sc=PLAYER_HEIGHT/(size.y||1);model.scale.setScalar(sc);
+  model.position.set(-center.x*sc,-box.min.y*sc,-center.z*sc);
+  const holder=new THREE.Group();holder.rotation.y=PLAYER_ROT_Y;holder.add(model);
+  model.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}
+   const n=(o.name||'').toLowerCase();
+   if(!glbHead&&(n.includes('head')||n==='kepala'))glbHead=o;});
+  bodyGroup.add(holder);glbModel=holder;
+  fallbackParts.forEach(o=>o.visible=false);
+  if(gltf.animations&&gltf.animations.length){glbMixer=new THREE.AnimationMixer(holder);
+   gltf.animations.forEach(clip=>{const n=clip.name.toLowerCase();
+    const key=(n.includes('run')||n.includes('lari'))?'run':(n.includes('walk')||n.includes('jalan'))?'walk':'idle';
+    if(!glbActions[key])glbActions[key]=glbMixer.clipAction(clip);});
+   if(glbActions.idle)glbActions.idle.play();}
+  glbReady=true;
+ },undefined,err=>console.warn('player.glb gagal dimuat',err));
+}
+function setGLBAnim(name){if(!glbMixer)return;const next=glbActions[name]||glbActions.idle;if(!next)return;
+ Object.values(glbActions).forEach(a=>{if(a!==next)a.fadeOut(.18);});
+ if(!next.isRunning())next.reset().fadeIn(.18).play();next.timeScale=name==='run'?.85:1;}
+ // NPC warga (hanya dekat, sederhana)
+let npcs=[],dog=null,cat=null,npcCar=null,driveCar=null,driving=false;
+// ===== HEWAN CUSTOM MESH =====
+function makeAnimal(color,scale=1){const g=new THREE.Group(),b=new THREE.Group();g.add(b);
+ const body=limb(.20,.72,color);body.rotation.x=Math.PI/2;body.position.y=.52;b.add(body);
+ const hd=new THREE.Group();hd.position.set(0,.68,.42);b.add(hd);
+ const skull=limb(.15,.26,color);skull.rotation.x=Math.PI/2.4;hd.add(skull);
+ [-1,1].forEach(sd=>{const ear=limb(.045,.16,color);ear.position.set(.09*sd,.16,-.02);hd.add(ear);});
+ const tail=limb(.035,.42,color);tail.rotation.x=-2.2;tail.position.set(0,.62,-.42);b.add(tail);
+ const legs=[];[[-.12,.25],[.12,.25],[-.12,-.28],[.12,-.28]].forEach(([x,z])=>{const l=new THREE.Group();l.position.set(x,.46,z);l.add(limb(.045,.46,color));b.add(l);legs.push(l);});
+ g.scale.setScalar(scale);return{g,b,hd,legs,tail};}
+function addNPCs(){for(let i=0;i<5;i++){const n=makePerson([0xee5533,0x33aa66,0xaa55cc,0xffbb22,0x44bbdd][i],0x333a44);
+ n.g.position.set(i%2?4.6:-4.6,0,-34+i*15);scene.add(n.g);npcs.push({...n,t:Math.random()*9});}}
+// ===== KONTROL =====
+const joy=document.getElementById('joy'),stick=document.getElementById('stick');let joyId=null,camId=null,lastX=0,lastY=0,pinch=0;
+addEventListener('touchstart',e=>{for(const t of e.changedTouches){const r=joy.getBoundingClientRect();
+ if(Math.hypot(t.clientX-(r.left+65),t.clientY-(r.top+65))<95&&joyId===null)joyId=t.identifier;
+ else if(camId===null){camId=t.identifier;lastX=t.clientX;lastY=t.clientY;}}},{passive:false});
+addEventListener('touchmove',e=>{e.preventDefault();const ts=[...e.touches];
+ if(ts.length>=2){const d=Math.hypot(ts[0].clientX-ts[1].clientX,ts[0].clientY-ts[1].clientY);
+  if(pinch)camDist=THREE.MathUtils.clamp(camDist-(d-pinch)*.035,.25,15);pinch=d;return;} // cubit: jauh / zoom orang pertama
+ for(const t of e.changedTouches){
+  if(t.identifier===joyId){const r=joy.getBoundingClientRect();let dx=t.clientX-(r.left+65),dy=t.clientY-(r.top+65);
+   const m=Math.min(48,Math.hypot(dx,dy)),a=Math.atan2(dy,dx);dx=Math.cos(a)*m;dy=Math.sin(a)*m;
+   stick.style.transform=`translate(${dx}px,${dy}px)`;joyX=dx/48;joyY=dy/48;}
+  if(t.identifier===camId){yaw-=(t.clientX-lastX)*.006;pitch=THREE.MathUtils.clamp(pitch+(t.clientY-lastY)*.005,-.15,1.25);lastX=t.clientX;lastY=t.clientY;}}},{passive:false});
+addEventListener('touchend',e=>{pinch=0;for(const t of e.changedTouches){
+ if(t.identifier===joyId){joyId=null;joyX=joyY=0;stick.style.transform='';}
+ if(t.identifier===camId)camId=null;}});
+const runBtn=document.getElementById('run');
+runBtn.addEventListener('touchstart',e=>{e.preventDefault();running=true;});
+runBtn.addEventListener('touchend',()=>running=false);
+document.getElementById('jump').addEventListener('touchstart',e=>{e.preventDefault();if(player.position.y<=.01)vy=4.2;});
+document.getElementById('play').onclick=()=>{document.getElementById('start').style.display='none';
+ joy.style.display='block';document.querySelectorAll('.act').forEach(b=>b.style.display='block');playing=true;
+ if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{});
+ if(screen.orientation&&screen.orientation.lock)screen.orientation.lock('landscape').catch(()=>{});fit();};
+// ===== GAME LOOP: FISIKA + KEPALA IKUT JOYSTICK =====
+let prev=performance.now();
+function animate(now=performance.now()){requestAnimationFrame(animate);const dt=Math.min(.05,(now-prev)/1000);prev=now;
+ if(player){const mag=Math.min(1,Math.hypot(joyX,joyY));
+  // arah gerak relatif kamera. Joystick kiri = ke kiri layar, kanan = ke kanan layar
+  const sin=Math.sin(yaw),cos=Math.cos(yaw);
+  const wish=new THREE.Vector3(joyX*cos-joyY*sin,0,-joyX*sin-joyY*cos);
+  const speed=running?RUN:WALK; // joystick saja selalu jalan santai, tombol LARI baru lari
+  const target=wish.multiplyScalar(mag>.12?speed:0);
+  vel.lerp(target,1-Math.exp(-dt*(mag>.12?5:7))); // momentum akselerasi/deselerasi
+  player.position.addScaledVector(vel,dt);
+  player.position.x=THREE.MathUtils.clamp(player.position.x,-26,26);
+  player.position.z=THREE.MathUtils.clamp(player.position.z,-55,55);
+  vy-=12*dt;player.position.y=Math.max(0,player.position.y+vy*dt);if(player.position.y===0)vy=0;
+  const spd=Math.hypot(vel.x,vel.z);
+  if(mag>.12){const want=Math.atan2(wish.x,wish.z);
+   // KEPALA NENGOK DULUAN: kiri->kiri, kanan->kanan, relatif badan
+   let rel=((want-heading+Math.PI*3)%(Math.PI*2))-Math.PI;
+   headYaw+=(THREE.MathUtils.clamp(rel,-1.35,1.35)-headYaw)*Math.min(1,dt*10);
+   heading+=rel*Math.min(1,dt*3.2); // badan menyusul pelan
+  }else headYaw+=(0-headYaw)*Math.min(1,dt*5);
+  player.rotation.y=heading;head.rotation.y=headYaw;
+  if(glbMixer)glbMixer.update(dt);
+  if(glbReady){setGLBAnim(spd<.15?'idle':(running&&spd>WALK+.3?'run':'walk'));
+   if(glbHead)glbHead.rotation.y=headYaw;}
+  step+=dt*spd*2.35;const sw=Math.sin(step)*Math.min(.75,spd*.22);
+  legL.rotation.x=sw;legR.rotation.x=-sw;armL.rotation.x=-sw*.85;armR.rotation.x=sw*.85;
+  legL.rotation.x+=0;bodyGroup.position.y=Math.abs(Math.cos(step))*.045*Math.min(1,spd);
+  // condong: jalan santai 5cm, lari 10cm
+  const lean=spd<.15?0:(running&&spd>WALK+.3?.115:.058);
+  bodyGroup.rotation.x+=(lean-bodyGroup.rotation.x)*Math.min(1,dt*6);
+  npcs.forEach(n=>{n.t+=dt;const d=n.g.position.distanceTo(player.position);n.g.visible=d<55; // jauh jangan tampil/spawn
+   if(n.g.visible){n.g.position.z+=Math.sin(n.t*.12)*dt*1.1;n.g.rotation.y=Math.cos(n.t*.12)>0?0:Math.PI;
+    const s=Math.sin(n.t*4)*.4;n.lL.rotation.x=s;n.lR.rotation.x=-s;n.aL.rotation.x=-s*.8;n.aR.rotation.x=s*.8;n.b.rotation.x=.058;}});
+  // kamera bebas + orang pertama
+  const eye=player.position.clone().add(new THREE.Vector3(0,1.68,0));
+  if(camDist<.7){camera.position.copy(eye);camera.lookAt(eye.clone().add(new THREE.Vector3(Math.sin(yaw+headYaw*.35),-pitch+.25,Math.cos(yaw+headYaw*.35))));
+   player.visible=false;document.getElementById('info').textContent='👁 Orang Pertama';}
+  else{player.visible=true;camera.position.set(eye.x-Math.sin(yaw)*Math.cos(pitch)*camDist,eye.y+Math.sin(pitch)*camDist,eye.z-Math.cos(yaw)*Math.cos(pitch)*camDist);
+   camera.lookAt(eye);document.getElementById('info').textContent=running&&spd>WALK?'🏃 Lari':'🚶 Jalan santai';}}
+ renderer.render(scene,camera);}
+init();addNPCs();
+// ===== FITUR TAMBAHAN DARI GAME TADI =====
+(function extra(){
+ // trotoar
+ [-4.4,4.4].forEach(x=>{const sw=new THREE.Mesh(new THREE.PlaneGeometry(1.8,112),new THREE.MeshStandardMaterial({color:0xcfcfc4,roughness:.8}));
+  sw.rotation.x=-Math.PI/2;sw.position.set(x,.035,0);sw.receiveShadow=true;scene.add(sw);});
+ // lampu jalan dual cahaya
+ for(let z=-48;z<=48;z+=16){[-4.8,4.8].forEach(x=>{const pole=limb(.06,4.6,0x444a52);pole.rotation.x=Math.PI;pole.position.set(x,4.6,z);scene.add(pole);
+  const lamp=limb(.16,.22,0xfff6bb);lamp.position.set(x,4.75,z);scene.add(lamp);});}
+ // pagar keliling + gerbang komplek
+ const fenceMat=new THREE.MeshStandardMaterial({color:0xe8e2d4,roughness:.7});
+ [[0,-57,56,.35],[0,57,56,.35],[-28,0,.35,114],[28,0,.35,114]].forEach(([x,z,w,d])=>{
+  const f=new THREE.Mesh(new THREE.PlaneGeometry(w,d),fenceMat);f.rotation.x=-Math.PI/2;f.position.set(x,.55,z);scene.add(f);});
+ // interior rumah spawn: TV, meja, karpet
+ const tv=new THREE.Mesh(new THREE.PlaneGeometry(1.7,.95),new THREE.MeshStandardMaterial({color:0x101820,roughness:.12,metalness:.4}));
+ tv.position.set(-13.9,1.45,-10);tv.rotation.y=Math.PI/2;scene.add(tv);
+ const rug=new THREE.Mesh(new THREE.CircleGeometry(1.45,36),new THREE.MeshStandardMaterial({color:0xb83a4a,roughness:.95}));
+ rug.rotation.x=-Math.PI/2;rug.position.set(-11.4,.06,-10);scene.add(rug);
+ const table=limb(.42,.16,0x7a4a24);table.position.set(-11.4,.48,-10);scene.add(table);
+ // anjing peliharaan max 1 mengikuti + kucing komplek
+ dog=makeAnimal(0xb07a3f,1);dog.g.position.set(-9.8,0,-8.6);scene.add(dog.g);
+ cat=makeAnimal(0x555b63,.62);cat.g.position.set(5,0,-16);scene.add(cat.g);
+ // mobil NPC jalan di komplek + mobil sport bisa dikendarai, lampu depan dual
+ npcCar=makeCar(0xeeeeee);npcCar.position.set(1.8,0,-46);npcCar.rotation.y=0;scene.add(npcCar);
+ driveCar=makeCar(0xffcc00);driveCar.position.set(-6.2,0,-6);driveCar.rotation.y=Math.PI/2;scene.add(driveCar);
+ [npcCar,driveCar].forEach(car=>{[-.55,.55].forEach(z=>{const hl=limb(.11,.08,0xfff8c8);hl.rotation.z=Math.PI/2;hl.position.set(2.18,.62,z);car.add(hl);});});
+})();
+let carSpeed=0,carHeading=Math.PI/2;
+document.getElementById('carBtn').addEventListener('touchstart',e=>{e.preventDefault();
+ if(!driving&&player.position.distanceTo(driveCar.position)<3.4){driving=true;player.visible=false;}
+ else if(driving){driving=false;player.visible=true;player.position.copy(driveCar.position).add(new THREE.Vector3(1.6,0,0));}});
+// Export GitHub dari file bersih ini: download / salin kode
+document.getElementById('exportBtn').onclick=async()=>{
+ const code='<!DOCTYPE html>\n'+document.documentElement.outerHTML;
+ try{await navigator.clipboard.writeText(code);
+  document.getElementById('exportMsg').textContent='✅ Kode tersalin! Di GitHub: Add file > Create new file > index.html > paste';}
+ catch(e){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([code],{type:'text/html'}));
+  a.download='index.html';a.target='_blank';a.click();}};
+fit();
+// hewan, mobil NPC, dan nyetir di-update bareng loop utama lewat interval ringan
+setInterval(()=>{if(!playing||!player)return;const dt=.033;
+ // anjing mengikuti player, berhenti kalau sudah dekat
+ if(dog){const d=dog.g.position.distanceTo(player.position);
+  if(d>2.2){const dir=player.position.clone().sub(dog.g.position).setY(0).normalize();
+   dog.g.position.addScaledVector(dir,dt*Math.min(3.2,d));dog.g.rotation.y=Math.atan2(dir.x,dir.z);
+   const s=Math.sin(performance.now()*.012)*.55;dog.legs[0].rotation.x=s;dog.legs[3].rotation.x=s;dog.legs[1].rotation.x=-s;dog.legs[2].rotation.x=-s;}
+  dog.tail.rotation.z=Math.sin(performance.now()*.01)*.45;}
+ if(cat){cat.g.position.x+=Math.sin(performance.now()*.00025)*dt*.7;cat.g.rotation.y=Math.cos(performance.now()*.00025)>0?Math.PI/2:-Math.PI/2;}
+ // mobil NPC berhenti kalau player di depannya
+ if(npcCar){const ahead=npcCar.position.clone();ahead.z+=5;
+  const blocked=player.position.distanceTo(ahead)<3.2&&Math.abs(player.position.x-npcCar.position.x)<2;
+  if(!blocked)npcCar.position.z+=dt*5.5;if(npcCar.position.z>54)npcCar.position.z=-54;}
+ // nyetir: joystick gas/rem + belok, tombol LARI = gas lebih kencang
+ if(driving){const gas=-joyY*(running?13:7);carSpeed+=(gas-carSpeed)*dt*2.2;carHeading-=joyX*dt*1.25*Math.sign(carSpeed||1);
+  driveCar.position.x+=Math.sin(carHeading)*carSpeed*dt;driveCar.position.z+=Math.cos(carHeading)*carSpeed*dt;
+  driveCar.position.x=THREE.MathUtils.clamp(driveCar.position.x,-25,25);
+  driveCar.position.z=THREE.MathUtils.clamp(driveCar.position.z,-54,54);
+  driveCar.rotation.y=carHeading-Math.PI/2;player.position.copy(driveCar.position);
+  yaw=carHeading+Math.PI;document.getElementById('info').textContent='🚗 Nyetir - tekan MOBIL buat turun';}
+},33);
+</script>
+</body>
+</html>
