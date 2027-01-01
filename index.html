@@ -158,16 +158,14 @@ function leg(side){const hip=new THREE.Group();hip.position.set(.11*side,-.02,0)
  upper.rotation.x=Math.PI/2.25;upper.position.set(0,-.035,.03);upper.castShadow=true;ankle.add(upper);
  return{hip,knee,ankle}}
 const armL=arm(-1),armR=arm(1),legL=leg(-1),legR=leg(1);
-let mixer=null,actions={},curAct=null,useGLB=false,glbWrap=null;
+let mixer=null,actions={},curAct=null,useGLB=false,glbWrap=null,calibFrames=0;
 let headBone=null,footL=null,footR=null,headBase=null,footLBase=null,footRBase=null;
 const draco=new DRACOLoader();
 draco.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/');
 const gltfLoader=new GLTFLoader();gltfLoader.setDRACOLoader(draco);
 gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
-  const allNames=[];
   g.scene.traverse(o=>{
     if(o.isMesh){o.castShadow=true;o.receiveShadow=true;o.frustumCulled=false}
-    if(o.name)allNames.push(o.name);
     const n=(o.name||'').toLowerCase().replace(/[^a-z]/g,'');
     if(!headBone&&n.includes('head')&&!n.includes('end')&&!n.includes('top'))headBone=o;
     if(!footL&&(n.includes('foot')||n.includes('ankle'))&&(n.includes('left')||n.endsWith('l')||n.includes('lfoot')))footL=o;
@@ -189,8 +187,8 @@ gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
     g.scene.scale.setScalar(s);
     g.scene.position.set(-center.x*s,-box.min.y*s,-center.z*s);
   }
-  wrap.position.y=-0.32;
-  wrap.add(g.scene);player.add(wrap);glbWrap=wrap;
+  wrap.position.y=0;
+  wrap.add(g.scene);player.add(wrap);glbWrap=wrap;calibFrames=0;
   useGLB=true;hips.visible=false;
   if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);
     for(const c of g.animations)actions[c.name.toLowerCase()]=mixer.clipAction(c);
@@ -231,7 +229,7 @@ addEventListener('pointercancel',e=>pinchPtrs.delete(e.pointerId));
 const spawn=trailPts[0];player.position.set(spawn.x,heightAt(spawn.x,spawn.y),spawn.y);
 let heading=Math.PI,speed=0,phase=0,smoothY=player.position.y,lean=0,headYaw=0,bodyRoll=0;
 const info=document.getElementById('info'),hud=document.getElementById('hud');
-const clock=new THREE.Clock();const tmpV=new THREE.Vector3();
+const clock=new THREE.Clock();const tmpV=new THREE.Vector3();const tmpBox=new THREE.Box3();
 function groundFoot(foot,base){
   if(!foot||!base)return;
   foot.position.copy(base);
@@ -310,6 +308,12 @@ function animate(){requestAnimationFrame(animate);
      headBone.rotation.x-=lean;
    }
    if(grounded){groundFoot(footL,footLBase);groundFoot(footR,footRBase);}
+   if(glbWrap&&calibFrames<120&&grounded){
+     calibFrames++;
+     tmpBox.setFromObject(glbWrap);
+     const delta=player.position.y-tmpBox.min.y;
+     if(isFinite(delta))glbWrap.position.y+=THREE.MathUtils.clamp(delta,-.6,.6)*.6;
+   }
  }
  const dist=camDist;player.visible=dist>0.6;
  const focusY=smoothY+THREE.MathUtils.lerp(1.45,1.2,Math.min(1,dist/7.5));
