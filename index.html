@@ -169,7 +169,7 @@ function leg(side){const hip=new THREE.Group();hip.position.set(.11*side,-.02,0)
  upper.rotation.x=Math.PI/2.25;upper.position.set(0,-.035,.03);upper.castShadow=true;ankle.add(upper);
  return{hip,knee,ankle}}
 const armL=arm(-1),armR=arm(1),legL=leg(-1),legR=leg(1);
-let mixer=null,actions={},curAct=null,useGLB=false,glbWrap=null,calibFrames=0;
+let mixer=null,actions={},curAct=null,useGLB=false,glbWrap=null,frameCount=0;
 let headBone=null,footL=null,footR=null,headBase=null;
 const draco=new DRACOLoader();
 draco.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/');
@@ -184,9 +184,6 @@ gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
   });
   if(!headBone)g.scene.traverse(o=>{const n=(o.name||'').toLowerCase();if(!headBone&&n.includes('neck'))headBone=o});
   if(headBone)headBase=headBone.rotation.clone();
-  debugEl.textContent='anim: '+(g.animations.map(a=>a.name).join(', ')||'TIDAK ADA')
-    +' | kepala: '+(headBone?headBone.name:'TIDAK KETEMU')
-    +' | kaki: '+(footL?footL.name:'?')+' / '+(footR?footR.name:'?');
   const box=new THREE.Box3().setFromObject(g.scene);
   const size=box.getSize(new THREE.Vector3());
   const center=box.getCenter(new THREE.Vector3());
@@ -197,7 +194,7 @@ gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
     g.scene.position.set(-center.x*s,-box.min.y*s,-center.z*s);
   }
   wrap.position.y=0;
-  wrap.add(g.scene);player.add(wrap);glbWrap=wrap;calibFrames=0;
+  wrap.add(g.scene);player.add(wrap);glbWrap=wrap;
   useGLB=true;hips.visible=false;
   if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);
     for(const c of g.animations)actions[c.name.toLowerCase()]=mixer.clipAction(c);
@@ -248,7 +245,7 @@ function tiltFoot(foot){
   foot.rotation.z+=THREE.MathUtils.clamp(Math.atan(slopeX)*Math.cos(heading)+Math.atan(slopeZ)*Math.sin(heading),-.5,.5)*.7;
 }
 function animate(){requestAnimationFrame(animate);
- const dt=Math.min(clock.getDelta(),.05);
+ const dt=Math.min(clock.getDelta(),.05);frameCount++;
  const mag=Math.min(1,Math.hypot(joyX,joyY));
  const targetSpeed=mag<.12?0:(running?5.4:1.0*mag);
  speed+=(targetSpeed-speed)*Math.min(1,dt*(running?3.2:2.2));
@@ -310,13 +307,13 @@ function animate(){requestAnimationFrame(animate);
      headBone.rotation.x-=lean;
    }
    if(grounded){tiltFoot(footL);tiltFoot(footR);}
-   if(glbWrap&&footL&&footR&&calibFrames<90&&grounded&&!moving){
-     calibFrames++;
+   if(glbWrap&&footL&&footR&&grounded){
      player.updateMatrixWorld(true);
      footL.getWorldPosition(tmpV);footR.getWorldPosition(tmpV2);
      const lowestFoot=Math.min(tmpV.y,tmpV2.y);
-     const delta=(player.position.y+0.08)-lowestFoot;
-     if(isFinite(delta))glbWrap.position.y+=THREE.MathUtils.clamp(delta,-2,2)*.7;
+     const gap=lowestFoot-player.position.y;
+     if(gap>0.18)glbWrap.position.y-=(gap-0.08)*.5;
+     if(frameCount%20===0)debugEl.textContent='jarak kaki ke tanah: '+Math.round(gap*100)+' cm';
    }
  }
  const dist=camDist;player.visible=dist>0.6;
