@@ -61,14 +61,25 @@ const trailPts=[];
 for(let i=0;i<=60;i++){const t=i/60;const r=300-t*272;const sway=Math.sin(t*Math.PI*9)*(26*(1-t)+4);
   trailPts.push(new THREE.Vector2(sway,r));}
 function trailDist(x,z){let m=1e9,mt=0;for(let i=0;i<trailPts.length;i++){const p=trailPts[i];const d=(x-p.x)**2+(z-p.y)**2;if(d<m){m=d;mt=i/(trailPts.length-1)}}return{d:Math.sqrt(m),t:mt}}
-function heightAt(x,z){
+function analyticHeight(x,z){
   let h=rawHeight(x,z);const td=trailDist(x,z);
   if(td.d<7){const p=trailPts[Math.round(td.t*(trailPts.length-1))];
     const th=rawHeight(p.x,p.y);const k=THREE.MathUtils.smoothstep(td.d,7,1.6);
     h=h*(1-k)+th*k;}
   return h;
 }
-const terrGeo=new THREE.PlaneGeometry(760,760,190,190);terrGeo.rotateX(-Math.PI/2);
+const GRID=190,STEP=760/GRID,gridH=new Float32Array((GRID+1)*(GRID+1));
+for(let j=0;j<=GRID;j++)for(let i=0;i<=GRID;i++)
+  gridH[j*(GRID+1)+i]=analyticHeight(-380+i*STEP,-380+j*STEP);
+function heightAt(x,z){
+  const gx=THREE.MathUtils.clamp((x+380)/STEP,0,GRID-.001);
+  const gz=THREE.MathUtils.clamp((z+380)/STEP,0,GRID-.001);
+  const i=Math.floor(gx),j=Math.floor(gz),fx=gx-i,fz=gz-j;
+  const a=gridH[j*(GRID+1)+i],b=gridH[j*(GRID+1)+i+1];
+  const c=gridH[(j+1)*(GRID+1)+i],d=gridH[(j+1)*(GRID+1)+i+1];
+  return a+(b-a)*fx+(c-a)*fz+(a-b-c+d)*fx*fz;
+}
+const terrGeo=new THREE.PlaneGeometry(760,760,GRID,GRID);terrGeo.rotateX(-Math.PI/2);
 {const pos=terrGeo.attributes.position,colors=[];
  const cGrass=new THREE.Color(0x5d8a45),cForest=new THREE.Color(0x39543a),cDry=new THREE.Color(0x9a8a5a),
        cRock=new THREE.Color(0x6b6259),cSand=new THREE.Color(0x8d8378),cTrail=new THREE.Color(0x8a6a4a),tmp=new THREE.Color();
