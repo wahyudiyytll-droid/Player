@@ -169,7 +169,7 @@ function leg(side){const hip=new THREE.Group();hip.position.set(.11*side,-.02,0)
  upper.rotation.x=Math.PI/2.25;upper.position.set(0,-.035,.03);upper.castShadow=true;ankle.add(upper);
  return{hip,knee,ankle}}
 const armL=arm(-1),armR=arm(1),legL=leg(-1),legR=leg(1);
-let mixer=null,actions={},curAct=null,useGLB=false,glbWrap=null;
+let mixer=null,actions={},curAct=null,useGLB=false,glbWrap=null,calibFrames=0;
 let headBone=null,footL=null,footR=null,headBase=null;
 const draco=new DRACOLoader();
 draco.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/');
@@ -196,8 +196,8 @@ gltfLoader.load(MODEL_FILE+'?v='+Date.now(),g=>{
     g.scene.scale.setScalar(s);
     g.scene.position.set(-center.x*s,-box.min.y*s,-center.z*s);
   }
-  wrap.position.y=-0.5;
-  wrap.add(g.scene);player.add(wrap);glbWrap=wrap;
+  wrap.position.y=0;
+  wrap.add(g.scene);player.add(wrap);glbWrap=wrap;calibFrames=0;
   useGLB=true;hips.visible=false;
   if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);
     for(const c of g.animations)actions[c.name.toLowerCase()]=mixer.clipAction(c);
@@ -238,7 +238,7 @@ addEventListener('pointercancel',e=>pinchPtrs.delete(e.pointerId));
 const spawn=trailPts[0];player.position.set(spawn.x,heightAt(spawn.x,spawn.y),spawn.y);
 let heading=Math.PI,speed=0,phase=0,smoothY=player.position.y,lean=0,headYaw=0,bodyRoll=0;
 const info=document.getElementById('info'),hud=document.getElementById('hud');
-const clock=new THREE.Clock();const tmpV=new THREE.Vector3();
+const clock=new THREE.Clock();const tmpV=new THREE.Vector3();const tmpV2=new THREE.Vector3();
 function tiltFoot(foot){
   if(!foot)return;
   foot.getWorldPosition(tmpV);
@@ -310,13 +310,21 @@ function animate(){requestAnimationFrame(animate);
      headBone.rotation.x-=lean;
    }
    if(grounded){tiltFoot(footL);tiltFoot(footR);}
+   if(glbWrap&&footL&&footR&&calibFrames<90&&grounded&&!moving){
+     calibFrames++;
+     player.updateMatrixWorld(true);
+     footL.getWorldPosition(tmpV);footR.getWorldPosition(tmpV2);
+     const lowestFoot=Math.min(tmpV.y,tmpV2.y);
+     const delta=(player.position.y+0.08)-lowestFoot;
+     if(isFinite(delta))glbWrap.position.y+=THREE.MathUtils.clamp(delta,-2,2)*.7;
+   }
  }
  const dist=camDist;player.visible=dist>0.6;
- const focusY=smoothY+THREE.MathUtils.lerp(1.0,0.85,Math.min(1,dist/7.5));
+ const focusY=smoothY+THREE.MathUtils.lerp(1.35,1.15,Math.min(1,dist/7.5));
  if(dist<=0.6){
-   camera.position.set(player.position.x,smoothY+1.0,player.position.z);
+   camera.position.set(player.position.x,smoothY+1.35,player.position.z);
    camera.lookAt(player.position.x+Math.sin(camYaw)*Math.cos(camPitch),
-     smoothY+1.0-Math.sin(camPitch),
+     smoothY+1.35-Math.sin(camPitch),
      player.position.z+Math.cos(camYaw)*Math.cos(camPitch));
  }else{
    camera.position.set(player.position.x-Math.sin(camYaw)*Math.cos(camPitch)*dist,
