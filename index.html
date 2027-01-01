@@ -195,10 +195,10 @@ joy.addEventListener('pointerup',endJoy);joy.addEventListener('pointercancel',en
 document.getElementById('run').addEventListener('pointerdown',e=>{e.preventDefault();running=true});
 addEventListener('pointerup',()=>running=false);
 document.getElementById('jump').addEventListener('pointerdown',e=>{e.preventDefault();if(grounded){vy=4.6;grounded=false}});
-let camYaw=Math.PI,camPitch=.18,dragId=null,lx=0,ly=0,camDist=7.5;
+let camYaw=Math.PI,camPitch=.25,dragId=null,lx=0,ly=0,camDist=7.5;
 renderer.domElement.addEventListener('pointerdown',e=>{dragId=e.pointerId;lx=e.clientX;ly=e.clientY});
 addEventListener('pointermove',e=>{if(e.pointerId!==dragId)return;
- camYaw-=(e.clientX-lx)*.005;camPitch=THREE.MathUtils.clamp(camPitch+(e.clientY-ly)*.005,-.5,1.25);lx=e.clientX;ly=e.clientY});
+ camYaw-=(e.clientX-lx)*.005;camPitch=THREE.MathUtils.clamp(camPitch+(e.clientY-ly)*.005,-.15,1.1);lx=e.clientX;ly=e.clientY});
 addEventListener('pointerup',()=>dragId=null);
 const pinchPtrs=new Map();let pinchStart=0,camDistStart=7.5;
 renderer.domElement.addEventListener('pointerdown',e=>{pinchPtrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -228,7 +228,7 @@ function animate(){requestAnimationFrame(animate);
  if(!grounded){vy-=12*dt;player.position.y+=vy*dt;
    if(player.position.y<=gy){player.position.y=gy;vy=0;grounded=true}}
  else player.position.y=gy;
- smoothY+=(player.position.y-smoothY)*Math.min(1,dt*7);
+ smoothY+=(player.position.y-smoothY)*Math.min(1,dt*10);
  player.rotation.y=heading;
  const moving=speed>.08,runBlend=THREE.MathUtils.clamp((speed-1.1)/3.5,0,1);
  if(moving)phase+=dt*(running?11.5:4.6)*(speed/(running?5.4:1));
@@ -256,16 +256,17 @@ function animate(){requestAnimationFrame(animate);
    if(mixer)mixer.update(dt);
  }
  const dist=camDist;player.visible=dist>0.6;
- const focusY=smoothY+THREE.MathUtils.lerp(1.72,1.35,Math.min(1,dist/7.5));
+ const focusY=smoothY+THREE.MathUtils.lerp(1.62,1.35,Math.min(1,dist/7.5));
  if(dist<=0.6){
-   camera.position.set(player.position.x,smoothY+1.72,player.position.z);
+   camera.position.set(player.position.x,smoothY+1.62,player.position.z);
    camera.lookAt(player.position.x+Math.sin(camYaw)*Math.cos(camPitch),
-     smoothY+1.72-Math.sin(camPitch),
+     smoothY+1.62-Math.sin(camPitch),
      player.position.z+Math.cos(camYaw)*Math.cos(camPitch));
  }else{
    camera.position.set(player.position.x-Math.sin(camYaw)*Math.cos(camPitch)*dist,
      focusY+Math.sin(camPitch)*dist,
      player.position.z-Math.cos(camYaw)*Math.cos(camPitch)*dist);
+   camera.position.y=Math.max(camera.position.y,heightAt(camera.position.x,camera.position.z)+.45);
    camera.lookAt(player.position.x,focusY,player.position.z);
  }
  sun.position.set(player.position.x+120,180,player.position.z+60);sun.target.position.copy(player.position);
